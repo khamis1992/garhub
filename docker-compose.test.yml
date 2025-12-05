@@ -1,0 +1,420 @@
+version: '3.8'
+
+services:
+  # Test Database
+  test-database:
+    image: postgres:15-alpine
+    container_name: garhub-test-db
+    environment:
+      POSTGRES_DB: garhub_test
+      POSTGRES_USER: test_user
+      POSTGRES_PASSWORD: test_password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./database/init-test.sql:/docker-entrypoint-initdb.d/init-test.sql
+      - test_db_data:/var/lib/postgresql/data
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test_user -d garhub_test"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # Test Redis
+  test-redis:
+    image: redis:7-alpine
+    container_name: garhub-test-redis
+    command: redis-server --appendonly yes --requirepass test_redis_password
+    ports:
+      - "6380:6379"
+    volumes:
+      - test_redis_data:/data
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # Test Elasticsearch
+  test-elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: garhub-test-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - bootstrap.memory_lock=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    ports:
+      - "9201:9200"
+      - "9301:9300"
+    volumes:
+      - test_es_data:/usr/share/elasticsearch/data
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+
+  # Authentication Service (Test)
+  test-auth-service:
+    build:
+      context: ./services/auth
+      dockerfile: Dockerfile.test
+    container_name: garhub-test-auth
+    environment:
+      NODE_ENV: test
+      PORT: 3001
+      DATABASE_URL: postgresql://test_user:test_password@test-database:5432/garhub_test
+      REDIS_URL: redis://:test_redis_password@test-redis:6379
+      ELASTICSEARCH_URL: http://test-elasticsearch:9200
+      JWT_SECRET: test-jwt-secret-for-testing-only
+      JWT_REFRESH_SECRET: test-refresh-secret-for-testing-only
+      LOG_LEVEL: error
+      CORS_ORIGINS: http://localhost:3000,http://localhost:3001
+    ports:
+      - "3001:3001"
+    depends_on:
+      test-database:
+        condition: service_healthy
+      test-redis:
+        condition: service_healthy
+      test-elasticsearch:
+        condition: service_healthy
+    networks:
+      - test-network
+    volumes:
+      - ./test-results:/app/test-results
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  # Vehicle Service (Test)
+  test-vehicle-service:
+    build:
+      context: ./services/vehicle
+      dockerfile: Dockerfile.test
+    container_name: garhub-test-vehicle
+    environment:
+      NODE_ENV: test
+      PORT: 3002
+      DATABASE_URL: postgresql://test_user:test_password@test-database:5432/garhub_test
+      REDIS_URL: redis://:test_redis_password@test-redis:6379
+      NHTSA_API_URL: https://vpic.nhtsa.dot.gov/api/vehicles
+      LOG_LEVEL: error
+    ports:
+      - "3002:3002"
+    depends_on:
+      test-database:
+        condition: service_healthy
+      test-redis:
+        condition: service_healthy
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  # Parts Service (Test)
+  test-parts-service:
+    build:
+      context: ./services/parts
+      dockerfile: Dockerfile.test
+    container_name: garhub-test-parts
+    environment:
+      NODE_ENV: test
+      PORT: 3005
+      DATABASE_URL: postgresql://test_user:test_password@test-database:5432/garhub_test
+      REDIS_URL: redis://:test_redis_password@test-redis:6379
+      ELASTICSEARCH_URL: http://test-elasticsearch:9200
+      LOG_LEVEL: error
+    ports:
+      - "3005:3005"
+    depends_on:
+      test-database:
+        condition: service_healthy
+      test-redis:
+        condition: service_healthy
+      test-elasticsearch:
+        condition: service_healthy
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3005/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  # Inventory Service (Test)
+  test-inventory-service:
+    build:
+      context: ./services/inventory
+      dockerfile: Dockerfile.test
+    container_name: garhub-test-inventory
+    environment:
+      NODE_ENV: test
+      PORT: 3003
+      DATABASE_URL: postgresql://test_user:test_password@test-database:5432/garhub_test
+      REDIS_URL: redis://:test_redis_password@test-redis:6379
+      LOG_LEVEL: error
+    ports:
+      - "3003:3003"
+    depends_on:
+      test-database:
+        condition: service_healthy
+      test-redis:
+        condition: service_healthy
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  # Search Service (Test)
+  test-search-service:
+    build:
+      context: ./services/search
+      dockerfile: Dockerfile.test
+    container_name: garhub-test-search
+    environment:
+      NODE_ENV: test
+      PORT: 3004
+      DATABASE_URL: postgresql://test_user:test_password@test-database:5432/garhub_test
+      REDIS_URL: redis://:test_redis_password@test-redis:6379
+      ELASTICSEARCH_URL: http://test-elasticsearch:9200
+      LOG_LEVEL: error
+    ports:
+      - "3004:3004"
+    depends_on:
+      test-database:
+        condition: service_healthy
+      test-redis:
+        condition: service_healthy
+      test-elasticsearch:
+        condition: service_healthy
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3004/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  # Orders Service (Test)
+  test-orders-service:
+    build:
+      context: ./services/orders
+      dockerfile: Dockerfile.test
+    container_name: garhub-test-orders
+    environment:
+      NODE_ENV: test
+      PORT: 3006
+      DATABASE_URL: postgresql://test_user:test_password@test-database:5432/garhub_test
+      REDIS_URL: redis://:test_redis_password@test-redis:6379
+      LOG_LEVEL: error
+    ports:
+      - "3006:3006"
+    depends_on:
+      test-database:
+        condition: service_healthy
+      test-redis:
+        condition: service_healthy
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3006/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  # Payments Service (Test)
+  test-payments-service:
+    build:
+      context: ./services/payments
+      dockerfile: Dockerfile.test
+    container_name: garhub-test-payments
+    environment:
+      NODE_ENV: test
+      PORT: 3007
+      DATABASE_URL: postgresql://test_user:test_password@test-database:5432/garhub_test
+      REDIS_URL: redis://:test_redis_password@test-redis:6379
+      STRIPE_SECRET_KEY: sk_test_example_key
+      LOG_LEVEL: error
+    ports:
+      - "3007:3007"
+    depends_on:
+      test-database:
+        condition: service_healthy
+      test-redis:
+        condition: service_healthy
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3007/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  # Analytics Service (Test)
+  test-analytics-service:
+    build:
+      context: ./services/analytics
+      dockerfile: Dockerfile.test
+    container_name: garhub-test-analytics
+    environment:
+      NODE_ENV: test
+      PORT: 3008
+      DATABASE_URL: postgresql://test_user:test_password@test-database:5432/garhub_test
+      REDIS_URL: redis://:test_redis_password@test-redis:6379
+      LOG_LEVEL: error
+    ports:
+      - "3008:3008"
+    depends_on:
+      test-database:
+        condition: service_healthy
+      test-redis:
+        condition: service_healthy
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3008/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  # Frontend Test Server
+  test-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.test
+    container_name: garhub-test-frontend
+    environment:
+      NODE_ENV: test
+      REACT_APP_API_URL: http://localhost:3001
+      REACT_APP_ENVIRONMENT: test
+    ports:
+      - "3000:3000"
+    depends_on:
+      - test-auth-service
+      - test-parts-service
+    networks:
+      - test-network
+    volumes:
+      - ./test-results:/app/test-results
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  # Test Runner
+  test-runner:
+    build:
+      context: .
+      dockerfile: Dockerfile.test-runner
+    container_name: garhub-test-runner
+    environment:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://test_user:test_password@test-database:5432/garhub_test
+      REDIS_URL: redis://:test_redis_password@test-redis:6379
+      ELASTICSEARCH_URL: http://test-elasticsearch:9200
+      API_BASE_URL: http://localhost:3001
+      FRONTEND_URL: http://localhost:3000
+    depends_on:
+      test-auth-service:
+        condition: service_healthy
+      test-database:
+        condition: service_healthy
+      test-redis:
+        condition: service_healthy
+      test-elasticsearch:
+        condition: service_healthy
+      test-frontend:
+        condition: service_healthy
+    networks:
+      - test-network
+    volumes:
+      - ./test-results:/app/test-results
+      - ./tests:/app/tests
+    command: tail -f /dev/null  # Keep container running for manual testing
+
+  # Performance Monitoring
+  test-monitoring:
+    image: prom/prometheus:latest
+    container_name: garhub-test-monitoring
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./tests/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    networks:
+      - test-network
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+
+  # Grafana for Test Results Visualization
+  test-grafana:
+    image: grafana/grafana:latest
+    container_name: garhub-test-grafana
+    ports:
+      - "3009:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./tests/monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./tests/monitoring/grafana/datasources:/etc/grafana/provisioning/datasources
+    networks:
+      - test-network
+    depends_on:
+      - test-monitoring
+
+volumes:
+  test_db_data:
+    driver: local
+  test_redis_data:
+    driver: local
+  test_es_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+
+networks:
+  test-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

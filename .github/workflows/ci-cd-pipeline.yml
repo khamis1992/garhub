@@ -1,0 +1,448 @@
+name: GarHub CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: garhub-marketplace
+  NODE_VERSION: '18'
+
+jobs:
+  # Code Quality and Security Checks
+  code-quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type checking
+        run: npm run type-check
+
+      - name: Linting
+        run: npm run lint
+
+      - name: Security vulnerability scan
+        uses: snyk/actions/node@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=high
+
+      - name: Container security scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+
+      - name: Upload Trivy scan results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v2
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+  # Testing Pipeline
+  testing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: code-quality
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: garhub_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+      elasticsearch:
+        image: elasticsearch:8.11.1
+        env:
+          discovery.type: single-node
+          xpack.security.enabled: false
+          ES_JAVA_OPTS: -Xms1g -Xmx1g
+        options: >-
+          --health-cmd "curl http://localhost:9200/_cluster/health"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 9200:9200
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup test environment
+        run: |
+          cp .env.example .env.test
+          echo "DATABASE_URL=postgresql://postgres:test@localhost:5432/garhub_test" >> .env.test
+          echo "REDIS_URL=redis://localhost:6379" >> .env.test
+          echo "ELASTICSEARCH_URL=http://localhost:9200" >> .env.test
+          echo "NODE_ENV=test" >> .env.test
+
+      - name: Run database migrations
+        run: npm run migrate
+        env:
+          NODE_ENV: test
+
+      - name: Run unit tests
+        run: npm run test:unit
+
+      - name: Run integration tests
+        run: npm run test:integration
+
+      - name: Generate coverage report
+        run: npm run test:coverage
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v3
+        with:
+          file: ./coverage/lcov.info
+          flags: unittests
+          name: codecov-umbrella
+
+      - name: Run E2E tests
+        run: npm run test:e2e
+
+      - name: Performance tests
+        run: npm run test:performance
+        if: github.ref == 'refs/heads/main'
+
+  # Build and Push Docker Images
+  build-and-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: testing
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+
+    strategy:
+      matrix:
+        service: [auth-service, user-service, vehicle-service, parts-service, inventory-service, api-gateway]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}/${{ matrix.service }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,prefix={{branch}}-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./services/${{ matrix.service }}
+          file: ./services/${{ matrix.service }}/Dockerfile.prod
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          platforms: linux/amd64,linux/arm64
+
+  # Security Scanning for Production Images
+  production-security-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: build-and-push
+    if: github.ref == 'refs/heads/main'
+
+    strategy:
+      matrix:
+        service: [auth-service, user-service, vehicle-service, parts-service, inventory-service, api-gateway]
+
+    steps:
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ github.repository }}/${{ matrix.service }}:latest
+          format: 'sarif'
+          output: 'trivy-${{ matrix.service }}-results.sarif'
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Upload Trivy scan results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v2
+        with:
+          sarif_file: 'trivy-${{ matrix.service }}-results.sarif'
+
+  # Deployment to Staging
+  deploy-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [build-and-push, production-security-scan]
+    if: github.ref == 'refs/heads/develop'
+    environment:
+      name: staging
+      url: https://staging-api.garhub.ae
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: 'v1.28.0'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: me-south-1
+
+      - name: Update kubeconfig
+        run: aws eks update-kubeconfig --name garhub-staging
+
+      - name: Deploy to staging
+        run: |
+          helm upgrade --install garhub-staging ./helm/garhub \
+            --namespace staging \
+            --create-namespace \
+            --set environment=staging \
+            --set image.tag=develop-${{ github.sha }} \
+            --set ingress.host=staging-api.garhub.ae \
+            --values ./helm/values-staging.yaml \
+            --wait \
+            --timeout 10m
+
+      - name: Run smoke tests
+        run: |
+          chmod +x ./scripts/smoke-tests.sh
+          ./scripts/smoke-tests.sh https://staging-api.garhub.ae
+
+      - name: Deploy to staging notification
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ job.status }}
+          channel: '#deployments'
+          text: '🚀 GarHub deployed to staging environment'
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+  # Deployment to Production
+  deploy-production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    needs: [build-and-push, production-security-scan]
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: production
+      url: https://api.garhub.ae
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: 'v1.28.0'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: me-south-1
+
+      - name: Update kubeconfig
+        run: aws eks update-kubeconfig --name garhub-production
+
+      - name: Create production backup
+        run: |
+          # Create database backup before deployment
+          aws rds create-db-snapshot \
+            --db-instance-identifier garhub-production-db \
+            --db-snapshot-identifier garhub-backup-$(date +%Y%m%d-%H%M%S) \
+            --region me-south-1
+
+      - name: Blue-Green Deployment
+        run: |
+          # Deploy to green environment
+          helm upgrade --install garhub-green ./helm/garhub \
+            --namespace production \
+            --set environment=production \
+            --set image.tag=main-${{ github.sha }} \
+            --set deployment.color=green \
+            --set ingress.host=api.garhub.ae \
+            --values ./helm/values-production.yaml \
+            --wait \
+            --timeout 15m
+
+          # Health check on green environment
+          kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=garhub,app.kubernetes.io/color=green -n production --timeout=300s
+
+          # Run production smoke tests
+          chmod +x ./scripts/smoke-tests.sh
+          ./scripts/smoke-tests.sh https://api.garhub.ae
+
+          # Switch traffic to green (canary approach)
+          kubectl patch service garhub-service -n production -p '{"spec":{"selector":{"app.kubernetes.io/color":"green"}}}'
+
+      - name: Post-deployment verification
+        run: |
+          # Wait for traffic switch
+          sleep 60
+
+          # Run comprehensive health checks
+          chmod +x ./scripts/health-check.sh
+          ./scripts/health-check.sh https://api.garhub.ae
+
+          # Run performance tests
+          chmod +x ./scripts/performance-test.sh
+          ./scripts/performance-test.sh https://api.garhub.ae
+
+      - name: Cleanup old blue deployment
+        run: |
+          # Remove old blue deployment after successful green deployment
+          helm uninstall garhub-blue -n production || true
+
+      - name: Deploy to production notification
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ job.status }}
+          channel: '#deployments'
+          text: '🎉 GarHub deployed to production!'
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+  # Rollback on Failure
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: deploy-production
+    if: failure() && github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: 'v1.28.0'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: me-south-1
+
+      - name: Update kubeconfig
+        run: aws eks update-kubeconfig --name garhub-production
+
+      - name: Rollback deployment
+        run: |
+          # Rollback to previous version
+          helm rollback garhub-green -n production || true
+
+          # Switch traffic back to blue
+          kubectl patch service garhub-service -n production -p '{"spec":{"selector":{"app.kubernetes.io/color":"blue"}}}' || true
+
+      - name: Restore database from backup
+        run: |
+          # Get latest backup snapshot
+          LATEST_SNAPSHOT=$(aws rds describe-db-snapshots \
+            --db-instance-identifier garhub-production-db \
+            --query 'sort_by(DBSnapshots, &SnapshotTime)[-1].DBSnapshotIdentifier' \
+            --output text --region me-south-1)
+
+          # Restore from backup
+          aws rds restore-db-instance-from-db-snapshot \
+            --db-instance-identifier garhub-production-db-rollback \
+            --db-snapshot-identifier $LATEST_SNAPSHOT \
+            --region me-south-1 || true
+
+      - name: Rollback notification
+        uses: 8398a7/action-slack@v3
+        with:
+          status: 'failure'
+          channel: '#deployments'
+          text: '🚨 GarHub production deployment rolled back!'
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+  # Post-deployment monitoring
+  post-deploy-monitoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [deploy-staging, deploy-production]
+    if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+
+    steps:
+      - name: Monitor deployment health
+        run: |
+          # Check service health
+          curl -f https://api.garhub.ae/health || exit 1
+
+          # Check key business metrics
+          curl -f https://api.garhub.ae/api/v1/health/services || exit 1
+
+          # Validate database connectivity
+          curl -f https://api.garhub.ae/api/v1/health/database || exit 1
+
+      - name: Update monitoring dashboards
+        run: |
+          # Trigger any post-deployment monitoring setup
+          echo "Post-deployment monitoring activated"

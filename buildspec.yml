@@ -1,0 +1,152 @@
+version: 0.2
+
+# AWS CodeBuild Build Specification for GarHub
+# Supports multiple environments: development, staging, production
+
+env:
+  variables:
+    NODE_VERSION: '18'
+    AWS_DEFAULT_REGION: 'me-south-1'
+  # Parameter store variables for security
+  parameter-store:
+    JWT_SECRET: 'garhub-jwt-secret'
+    JWT_REFRESH_SECRET: 'garhub-jwt-refresh-secret'
+    DATABASE_URL: 'garhub-database-url'
+    REDIS_URL: 'garhub-redis-url'
+
+phases:
+  pre_build:
+    commands:
+      - echo Logging in to Amazon ECR...
+      - aws --version
+      - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+      - echo Setting up Node.js environment...
+      - curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.0/install.sh | bash
+      - export NVM_DIR=$HOME/.nvm
+      - . $NVM_DIR/nvm.sh
+      - nvm install $NODE_VERSION
+      - nvm use $NODE_VERSION
+      - echo Installing dependencies...
+      - npm ci
+      - echo Running security checks...
+      - npm audit --audit-level=high
+
+  build:
+    commands:
+      - echo Build started on `date`
+      - echo Running type checking...
+      - npm run type-check
+      - echo Running linting...
+      - npm run lint
+      - echo Running tests...
+      - npm run test:unit
+      - echo Building Docker images...
+      - echo Building auth service...
+      - docker build -t $ECR_REGISTRY/garhub-auth-service:$IMAGE_TAG -f services/auth/Dockerfile.prod services/auth
+      - echo Building user service...
+      - docker build -t $ECR_REGISTRY/garhub-user-service:$IMAGE_TAG -f services/user/Dockerfile.prod services/user
+      - echo Building vehicle service...
+      - docker build -t $ECR_REGISTRY/garhub-vehicle-service:$IMAGE_TAG -f services/vehicle/Dockerfile.prod services/vehicle
+      - echo Building parts service...
+      - docker build -t $ECR_REGISTRY/garhub-parts-service:$IMAGE_TAG -f services/parts/Dockerfile.prod services/parts
+      - echo Building inventory service...
+      - docker build -t $ECR_REGISTRY/garhub-inventory-service:$IMAGE_TAG -f services/inventory/Dockerfile.prod services/inventory
+      - echo Building API gateway...
+      - docker build -t $ECR_REGISTRY/garhub-api-gateway:$IMAGE_TAG -f gateway/Dockerfile.prod gateway
+      - echo Pushing Docker images to ECR...
+      - docker push $ECR_REGISTRY/garhub-auth-service:$IMAGE_TAG
+      - docker push $ECR_REGISTRY/garhub-user-service:$IMAGE_TAG
+      - docker push $ECR_REGISTRY/garhub-vehicle-service:$IMAGE_TAG
+      - docker push $ECR_REGISTRY/garhub-parts-service:$IMAGE_TAG
+      - docker push $ECR_REGISTRY/garhub-inventory-service:$IMAGE_TAG
+      - docker push $ECR_REGISTRY/garhub-api-gateway:$IMAGE_TAG
+      - echo Build completed on `date`
+
+  post_build:
+    commands:
+      - echo Running integration tests...
+      - npm run test:integration
+      - echo Running E2E tests...
+      - npm run test:e2e
+      - echo Running performance tests for production...
+      - if [ "$ENVIRONMENT" = "production" ]; then npm run test:performance; fi
+      - echo Running security scanning...
+      - if [ "$ENVIRONMENT" = "production" ]; then docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v $PWD:/root/.cache/ aquasec/trivy image --exit-code 1 --severity HIGH,CRITICAL $ECR_REGISTRY/garhub-auth-service:$IMAGE_TAG; fi
+      - echo Updating kubeconfig...
+      - aws eks update-kubeconfig --region $AWS_DEFAULT_REGION --name $EKS_CLUSTER_NAME
+      - echo Deploying to Kubernetes...
+      - kubectl set image deployment/auth-service auth=$ECR_REGISTRY/garhub-auth-service:$IMAGE_TAG -n $NAMESPACE
+      - kubectl set image deployment/user-service user=$ECR_REGISTRY/garhub-user-service:$IMAGE_TAG -n $NAMESPACE
+      - kubectl set image deployment/vehicle-service vehicle=$ECR_REGISTRY/garhub-vehicle-service:$IMAGE_TAG -n $NAMESPACE
+      - kubectl set image deployment/parts-service parts=$ECR_REGISTRY/garhub-parts-service:$IMAGE_TAG -n $NAMESPACE
+      - kubectl set image deployment/inventory-service inventory=$ECR_REGISTRY/garhub-inventory-service:$IMAGE_TAG -n $NAMESPACE
+      - kubectl set image deployment/api-gateway gateway=$ECR_REGISTRY/garhub-api-gateway:$IMAGE_TAG -n $NAMESPACE
+      - echo Waiting for rollout to complete...
+      - kubectl rollout status deployment/auth-service -n $NAMESPACE --timeout=600s
+      - kubectl rollout status deployment/user-service -n $NAMESPACE --timeout=600s
+      - kubectl rollout status deployment/vehicle-service -n $NAMESPACE --timeout=600s
+      - kubectl rollout status deployment/parts-service -n $NAMESPACE --timeout=600s
+      - kubectl rollout status deployment/inventory-service -n $NAMESPACE --timeout=600s
+      - kubectl rollout status deployment/api-gateway -n $NAMESPACE --timeout=600s
+      - echo Running post-deployment health checks...
+      - kubectl wait --for=condition=available --timeout=300s deployment --all -n $NAMESPACE
+      - echo Post build completed on `date`
+
+artifacts:
+  files:
+    - '**/*'
+  name: garhub-build-artifacts
+  discard-paths: yes
+  base-directory: .
+
+cache:
+  paths:
+    - 'node_modules/**/*'
+    - '.npm/**/*'
+    - '/root/.cache/**/*'
+
+reports:
+  unit-tests:
+    files:
+      - 'coverage/junit.xml'
+    file-format: JunitXml
+    name: unit-test-results
+
+  integration-tests:
+    files:
+      - 'test-results/integration/junit.xml'
+    file-format: JunitXml
+    name: integration-test-results
+
+  e2e-tests:
+    files:
+      - 'test-results/e2e/junit.xml'
+    file-format: JunitXml
+    name: e2e-test-results
+
+# Security and Compliance Settings
+encryption: true
+timeout-in-minutes: 60
+
+# Environment-specific configurations
+environments:
+  development:
+    variables:
+      ENVIRONMENT: 'development'
+      NAMESPACE: 'development'
+      EKS_CLUSTER_NAME: 'garhub-dev'
+      IMAGE_TAG: 'dev-$CODEBUILD_RESOLVED_SOURCE_VERSION'
+
+  staging:
+    variables:
+      ENVIRONMENT: 'staging'
+      NAMESPACE: 'staging'
+      EKS_CLUSTER_NAME: 'garhub-staging'
+      IMAGE_TAG: 'staging-$CODEBUILD_RESOLVED_SOURCE_VERSION'
+
+  production:
+    variables:
+      ENVIRONMENT: 'production'
+      NAMESPACE: 'production'
+      EKS_CLUSTER_NAME: 'garhub-production'
+      IMAGE_TAG: 'prod-$CODEBUILD_RESOLVED_SOURCE_VERSION'

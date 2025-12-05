@@ -1,0 +1,623 @@
+# GarHub Production Helm Chart Values
+# Optimized for high availability, security, and performance
+
+# Global configuration
+global:
+  environment: production
+  region: me-south-1
+  imageRegistry: ghcr.io
+  imagePullSecrets:
+    - name: ghcr-secret
+  # Resource constraints for production
+  resourceConstraints:
+    enabled: true
+    defaultRequests:
+      cpu: 100m
+      memory: 128Mi
+    defaultLimits:
+      cpu: 2000m
+      memory: 2Gi
+
+# Image configuration
+image:
+  registry: ghcr.io
+  repository: garhub-marketplace
+  tag: "prod-{{ .Values.global.gitSha }}"
+  pullPolicy: IfNotPresent
+
+# Replica configuration for high availability
+replicaCount:
+  auth: 3
+  user: 3
+  vehicle: 3
+  parts: 3
+  inventory: 3
+  search: 3
+  order: 3
+  payment: 2
+  notification: 2
+  gateway: 3
+
+# Resource allocation per service
+resources:
+  auth:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  user:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  vehicle:
+    requests:
+      cpu: 300m
+      memory: 1Gi
+    limits:
+      cpu: 1500m
+      memory: 2Gi
+  parts:
+    requests:
+      cpu: 400m
+      memory: 1Gi
+    limits:
+      cpu: 2000m
+      memory: 2Gi
+  inventory:
+    requests:
+      cpu: 300m
+      memory: 1Gi
+    limits:
+      cpu: 1500m
+      memory: 2Gi
+  search:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+  order:
+    requests:
+      cpu: 300m
+      memory: 1Gi
+    limits:
+      cpu: 1500m
+      memory: 2Gi
+  payment:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  notification:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  gateway:
+    requests:
+      cpu: 400m
+      memory: 1Gi
+    limits:
+      cpu: 2000m
+      memory: 2Gi
+
+# Auto-scaling configuration
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 15
+        - type: Pods
+          value: 4
+          periodSeconds: 15
+      selectPolicy: Max
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Percent
+          value: 10
+          periodSeconds: 60
+      selectPolicy: Min
+
+# Service configuration
+service:
+  type: ClusterIP
+  annotations:
+    # Service mesh annotations
+    service.istio.io/canonical-name: garhub
+    service.istio.io/canonical-revision: production
+    # Load balancer annotations
+    service.beta.kubernetes.io/aws-load-balancer-type: "nlb"
+    service.beta.kubernetes.io/aws-load-balancer-cross-zone-load-balancing-enabled: "true"
+    service.beta.kubernetes.io/aws-load-balancer-ssl-cert: "arn:aws:acm:me-south-1:123456789012:certificate/12345678-1234-1234-1234-123456789012"
+    service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "https"
+    service.beta.kubernetes.io/aws-load-balancer-backend-protocol: "http"
+
+# Ingress configuration
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    # Ingress controller annotations
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    # Rate limiting
+    nginx.ingress.kubernetes.io/rate-limit: "1000"
+    nginx.ingress.kubernetes.io/rate-limit-window: "1m"
+    # CORS
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "https://garhub.ae,https://admin.garhub.ae"
+    nginx.ingress.kubernetes.io/cors-allow-methods: "GET,POST,PUT,DELETE,OPTIONS"
+    nginx.ingress.kubernetes.io/cors-allow-headers: "DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization"
+    # Security headers
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "X-Frame-Options: DENY";
+      more_set_headers "X-Content-Type-Options: nosniff";
+      more_set_headers "X-XSS-Protection: 1; mode=block";
+      more_set_headers "Referrer-Policy: strict-origin-when-cross-origin";
+      more_set_headers "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.trusted.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.stripe.com; frame-src 'self' https://js.stripe.com";
+
+  hosts:
+    - host: api.garhub.ae
+      paths:
+        - path: /
+          pathType: Prefix
+    - host: garhub.ae
+      paths:
+        - path: /api
+          pathType: Prefix
+    - host: admin.garhub.ae
+      paths:
+        - path: /api
+          pathType: Prefix
+
+  tls:
+    - secretName: garhub-tls
+      hosts:
+        - api.garhub.ae
+        - garhub.ae
+        - admin.garhub.ae
+
+# Database configuration
+database:
+  host: garhub-production-db.cluster-abcdefg12345.me-south-1.rds.amazonaws.com
+  port: 5432
+  name: garhub
+  username: garhub_admin
+  # Password should be stored in Kubernetes secret
+  # Use secretsManagerRef for production
+  secretsManagerRef:
+    name: garhub-production-secrets
+    key: database-password
+
+  # Connection pool configuration
+  maxConnections: 100
+  minConnections: 10
+  connectionTimeout: 30
+  idleTimeout: 300
+
+  # Read replicas
+  readReplicas:
+    - host: garhub-production-db-ro-1.cluster-abcdefg12345.me-south-1.rds.amazonaws.com
+    - host: garhub-production-db-ro-2.cluster-abcdefg12345.me-south-1.rds.amazonaws.com
+
+# Redis configuration
+redis:
+  host: garhub-production-redis.abcdefg.0001.me-south-1.cache.amazonaws.com
+  port: 6379
+  # Use AWS Secrets Manager for production
+  secretsManagerRef:
+    name: garhub-production-secrets
+    key: redis-password
+  # Cluster configuration
+  cluster:
+    enabled: true
+    nodes:
+      - host: garhub-production-redis-001.abcdefg.0001.me-south-1.cache.amazonaws.com
+        port: 6379
+      - host: garhub-production-redis-002.abcdefg.0001.me-south-1.cache.amazonaws.com
+        port: 6379
+      - host: garhub-production-redis-003.abcdefg.0001.me-south-1.cache.amazonaws.com
+        port: 6379
+
+# Elasticsearch/OpenSearch configuration
+elasticsearch:
+  host: vpc-garhub-production-opensearch-abcdefg12345.me-south-1.es.amazonaws.com
+  port: 443
+  protocol: https
+  # Use AWS IAM authentication
+  iamAuth: true
+  # Index configuration
+  indices:
+    parts: garhub-parts
+    vehicles: garhub-vehicles
+    compatibility: garhub-compatibility
+    logs: garhub-logs
+
+# S3 configuration
+s3:
+  region: me-south-1
+  buckets:
+    uploads: garhub-production-uploads
+    staticAssets: garhub-production-static
+    backups: garhub-production-backups
+    logs: garhub-production-logs
+    temp: garhub-production-temp
+    exports: garhub-production-exports
+    images: garhub-production-images
+    documents: garhub-production-documents
+
+# External services
+externalServices:
+  # VIN decoder service
+  vinDecoder:
+    baseUrl: https://api.vindecoder.com
+    apiKeySecret:
+      name: garhub-production-secrets
+      key: vin-decoder-api-key
+    timeout: 30
+
+  # Payment gateway (Stripe/Moyasar)
+  paymentGateway:
+    provider: stripe
+    baseUrl: https://api.stripe.com
+    apiKeySecret:
+      name: garhub-production-secrets
+      key: stripe-secret-key
+    webhookSecret:
+      name: garhub-production-secrets
+      key: stripe-webhook-secret
+
+  # Email service (SendGrid)
+  emailService:
+    provider: sendgrid
+    baseUrl: https://api.sendgrid.com
+    apiKeySecret:
+      name: garhub-production-secrets
+      key: sendgrid-api-key
+
+  # SMS service (Twilio)
+  smsService:
+    provider: twilio
+    baseUrl: https://api.twilio.com
+    accountSidSecret:
+      name: garhub-production-secrets
+      key: twilio-account-sid
+    authTokenSecret:
+      name: garhub-production-secrets
+      key: twilio-auth-token
+    fromNumber: +971551234567
+
+  # Shipping API
+  shippingService:
+    provider: aramex
+    baseUrl: https://ws.aramex.net
+    usernameSecret:
+      name: garhub-production-secrets
+      key: aramex-username
+    passwordSecret:
+      name: garhub-production-secrets
+      key: aramex-password
+
+# Monitoring and observability
+monitoring:
+  # Prometheus metrics
+  prometheus:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      interval: 30s
+      path: /metrics
+    customMetrics:
+      enabled: true
+
+  # Jaeger tracing
+  jaeger:
+    enabled: true
+    endpoint: http://jaeger-collector.observability.svc:14268/api/traces
+
+  # CloudWatch integration
+  cloudWatch:
+    enabled: true
+    region: me-south-1
+    namespace: GarHub/Production
+    logGroup: /aws/eks/garhub-production/containers
+
+  # Application Performance Monitoring (APM)
+  apm:
+    enabled: true
+    provider: datadog
+    apiKeySecret:
+      name: garhub-production-secrets
+      key: datadog-api-key
+    site: datadoghq.com
+
+# Security configuration
+security:
+  # Network policies
+  networkPolicy:
+    enabled: true
+
+  # Pod Security Policies
+  podSecurityPolicy:
+    enabled: true
+
+  # RBAC
+  rbac:
+    enabled: true
+    serviceAccount:
+      create: true
+      annotations:
+        eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/garhub-production-service-account
+
+  # Secrets management
+  secrets:
+    useAWS SecretsManager: true
+    secretsManagerRegion: me-south-1
+
+# Backup configuration
+backup:
+  enabled: true
+  schedule: "0 2 * * *"  # Daily at 2 AM
+  retention: 35
+  destination:
+    type: s3
+    bucket: garhub-production-backups
+    region: me-south-1
+    encryption: AES256
+
+# Configuration management
+config:
+  # Application configuration
+  app:
+    logLevel: info
+    corsOrigins: "https://garhub.ae,https://admin.garhub.ae"
+    rateLimiting:
+      enabled: true
+      windowMs: 900000  # 15 minutes
+      maxRequests: 1000
+    session:
+      secretKeyRef:
+        name: garhub-production-secrets
+        key: session-secret
+      maxAge: 86400000  # 24 hours
+    jwt:
+      secretKeyRef:
+        name: garhub-production-secrets
+        key: jwt-secret
+      expiresIn: 3600  # 1 hour
+    cache:
+      ttl: 900  # 15 minutes
+
+# Environment variables for all services
+env:
+  - name: NODE_ENV
+    value: production
+  - name: REGION
+    value: me-south-1
+  - name: TZ
+    value: Asia/Dubai
+  - name: LOG_FORMAT
+    value: json
+
+# Service-specific configurations
+services:
+  auth:
+    env:
+      - name: JWT_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: garhub-production-secrets
+            key: jwt-secret
+      - name: JWT_REFRESH_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: garhub-production-secrets
+            key: jwt-refresh-secret
+      - name: PASSWORD_SALT_ROUNDS
+        value: "12"
+      - name: ACCOUNT_LOCKOUT_THRESHOLD
+        value: "5"
+      - name: ACCOUNT_LOCKOUT_DURATION
+        value: "900000"  # 15 minutes
+
+  payment:
+    env:
+      - name: STRIPE_WEBHOOK_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: garhub-production-secrets
+            key: stripe-webhook-secret
+      - name: PCI_COMPLIANCE_MODE
+        value: "true"
+      - name: ENCRYPTION_KEY
+        valueFrom:
+          secretKeyRef:
+            name: garhub-production-secrets
+            key: payment-encryption-key
+
+  search:
+    env:
+      - name: ELASTICSEARCH_BULK_SIZE
+        value: "1000"
+      - name: ELASTICSEARCH_REFRESH_INTERVAL
+        value: "30s"
+      - name: SEARCH_TIMEOUT
+        value: "10"
+
+# Pod disruption budget for high availability
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+  maxUnavailable: 1
+
+# Health check configuration
+healthCheck:
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: http
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /ready
+      port: http
+    initialDelaySeconds: 10
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 30
+
+# Affinity and anti-affinity rules
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - garhub
+          topologyKey: kubernetes.io/hostname
+      - weight: 50
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - garhub
+          topologyKey: topology.kubernetes.io/zone
+
+# Tolerations for critical workloads
+tolerations:
+  - key: "CriticalAddonsOnly"
+    operator: "Exists"
+    effect: "NoSchedule"
+  - key: "node.kubernetes.io/not-ready"
+    operator: "Exists"
+    effect: "NoExecute"
+    tolerationSeconds: 300
+
+# Node selector for workload placement
+nodeSelector:
+  node-type: application
+  environment: production
+
+# Priority class for critical services
+priorityClassName: high-priority
+
+# Horizontal Pod Autoscaler per service
+hpa:
+  auth:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+  gateway:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 15
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+  search:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 60
+    targetMemoryUtilizationPercentage: 70
+
+# Vertical Pod Autoscaler
+vpa:
+  enabled: true
+  updateMode: "Auto"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        maxAllowed:
+          cpu: 4
+          memory: 8Gi
+        minAllowed:
+          cpu: 100m
+          memory: 128Mi
+
+# Service mesh configuration (Istio)
+istio:
+  enabled: true
+  trafficManagement:
+    enabled: true
+  security:
+    enabled: true
+    mtls: STRICT
+  telemetry:
+    enabled: true
+    tracing:
+      enabled: true
+      sampling: 10.0
+
+# Blue-green deployment configuration
+blueGreen:
+  enabled: true
+  activeService: garhub-blue
+  previewService: garhub-green
+  switchTarget: 95  # Percentage of traffic to switch
+  autoPromotion: false
+  scaleUpDelay: 30s
+  scaleDownDelay: 5m
+
+# Canary deployment configuration
+canary:
+  enabled: false
+  steps:
+    - setWeight: 10
+    - pause: { duration: 5m }
+    - setWeight: 30
+    - pause: { duration: 5m }
+    - setWeight: 60
+    - pause: { duration: 5m }
+  analysis:
+    templates:
+      - templateName: success-rate
+        threshold: 99
+      - templateName: latency
+        threshold:
+          value: 500ms
+          metric: p95
+    args:
+      - name: service-name
+        value: garhub

@@ -1,0 +1,240 @@
+config:
+  target: '{{ $processEnvironment.BASE_URL }}'
+  phases:
+    - duration: 30
+      arrivalRate: 100
+      name: "Initial stress"
+    - duration: 60
+      arrivalRate: 500
+      name: "High stress"
+    - duration: 120
+      arrivalRate: 1000
+      name: "Peak stress"
+    - duration: 180
+      arrivalRate: 2000
+      name: "Maximum stress"
+    - duration: 60
+      arrivalRate: 500
+      name: "Recovery"
+
+  processor: "./stress-test-generator.js"
+  variables:
+    stressLevel: "high"
+    maxResponseTime: 5000
+    errorThreshold: 10
+
+  # Payload configuration for large requests
+  payload:
+    path: "test-payloads.csv"
+    fields:
+      - "query"
+      - "vin"
+      - "part_id"
+      - "bulk_data_size"
+
+  # Custom metrics
+  ensure:
+    p95: < 1000
+    p99: < 2000
+    maxErrorRate: 5.0
+
+scenarios:
+  - name: "Authentication Stress Test"
+    weight: 20
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "generateStressLogin"
+          capture:
+            - json: "$.data.token"
+              as: "authToken"
+          expect:
+            - statusCode: 200
+          onError:
+            - log: "Auth login failed: {{ error }}"
+
+      - loop:
+          - get:
+              url: "/api/v1/auth/validate"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+              expect:
+                - statusCode: 200
+        count: 50
+
+  - name: "Database Stress Test"
+    weight: 25
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "selectRandomUser"
+          capture:
+            - json: "$.data.token"
+              as: "authToken"
+
+      - loop:
+          - post:
+              url: "/api/v1/parts/search"
+              beforeRequest: "generateComplexSearch"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+              expect:
+                - statusCode: 200
+
+          - get:
+              url: "/api/v1/parts/{{ randomPartId }}"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+              expect:
+                - statusCode: 200
+        count: 30
+
+  - name: "Bulk Operations Stress"
+    weight: 15
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "selectBulkUser"
+          capture:
+            - json: "$.data.token"
+              as: "authToken"
+
+      - post:
+          url: "/api/v1/inventory/bulk-import"
+          beforeRequest: "generateLargeBulkData"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+          timeout: 30000
+          expect:
+            - statusCode: 202
+
+      - loop:
+          - get:
+              url: "/api/v1/inventory/import-status/{{ jobId }}"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+              expect:
+                - statusCode: 200
+          count: 10
+
+  - name: "Search Engine Stress"
+    weight: 20
+    flow:
+      - post:
+          url: "/api/v1/search/advanced"
+          beforeRequest: "generateComplexSearchQuery"
+          timeout: 10000
+          expect:
+            - statusCode: 200
+
+      - get:
+          url: "/api/v1/search/autocomplete"
+          qs:
+            q: "{{ randomSearchTerm }}"
+            limit: 20
+          expect:
+            - statusCode: 200
+
+      - post:
+          url: "/api/v1/search/faceted"
+          beforeRequest: "generateFacetedSearch"
+          expect:
+            - statusCode: 200
+
+  - name: "Concurrent Transactions"
+    weight: 20
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "selectRandomUser"
+          capture:
+            - json: "$.data.token"
+              as: "authToken"
+
+      - think: 2
+
+      # Start multiple concurrent operations
+      - parallel:
+          - post:
+              url: "/api/v1/orders"
+              beforeRequest: "generateLargeOrder"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+          - put:
+              url: "/api/v1/inventory/listings/{{ listingId }}"
+              beforeRequest: "generateInventoryUpdate"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+          - get:
+              url: "/api/v1/analytics/dashboard"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+
+      - think: 5
+
+      # Check transaction status
+      - get:
+          url: "/api/v1/orders/{{ orderId }}"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+          expect:
+            - statusCode: 200
+
+  - name: "Memory Leak Stress"
+    weight: 10
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "selectRandomUser"
+          capture:
+            - json: "$.data.token"
+              as: "authToken"
+
+      - loop:
+          # Generate large response objects to test memory handling
+          - post:
+              url: "/api/v1/parts/search"
+              beforeRequest: "generateLargeResponseSearch"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+              capture:
+                - json: "$.data"
+                  as: "largeResponse"
+
+          # Process large data
+          - post:
+              url: "/api/v1/analytics/process-data"
+              beforeRequest: "processLargeData"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+              timeout: 15000
+
+          - think: 1
+        count: 100
+
+  - name: "Connection Pool Stress"
+    weight: 10
+    flow:
+      - loop:
+          - post:
+              url: "/api/v1/auth/login"
+              beforeRequest: "generateUniqueUser"
+              capture:
+                - json: "$.data.token"
+                  as: "authToken"
+
+          # Rapid database operations
+          - get:
+              url: "/api/v1/database-heavy-operation"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+              timeout: 20000
+
+          - post:
+              url: "/api/v1/database-write-heavy"
+              beforeRequest: "generateBulkDatabaseWrite"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+              timeout: 30000
+
+        count: 20

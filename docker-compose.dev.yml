@@ -1,0 +1,185 @@
+version: '3.8'
+
+services:
+  # Database Services
+  postgres:
+    image: postgres:15-alpine
+    container_name: garhub-postgres-dev
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=garhub_dev
+      - POSTGRES_USER=dev
+      - POSTGRES_PASSWORD=dev123
+      - POSTGRES_MULTIPLE_DATABASES=garhub_test,garhub_staging
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init:/docker-entrypoint-initdb.d
+    networks:
+      - garhub-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: garhub-redis-dev
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --requirepass dev123
+    volumes:
+      - redis_data:/data
+    networks:
+      - garhub-network
+
+  elasticsearch:
+    image: elasticsearch:8.11.1
+    container_name: garhub-elasticsearch-dev
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    networks:
+      - garhub-network
+
+  # Application Services (Priority 1)
+  auth-service:
+    build:
+      context: ./services/auth
+      dockerfile: Dockerfile.dev
+    container_name: garhub-auth-service
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=development
+      - PORT=3001
+      - DATABASE_URL=postgresql://dev:dev123@postgres:5432/garhub_dev
+      - REDIS_URL=redis://:dev123@redis:6379
+      - JWT_SECRET=dev-jwt-secret-key
+      - JWT_REFRESH_SECRET=dev-jwt-refresh-secret
+      - SERVICE_NAME=auth-service
+    volumes:
+      - ./services/auth:/app
+      - ./shared:/app/shared
+      - /app/node_modules
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - garhub-network
+
+  user-service:
+    build:
+      context: ./services/user
+      dockerfile: Dockerfile.dev
+    container_name: garhub-user-service
+    ports:
+      - "3002:3002"
+    environment:
+      - NODE_ENV=development
+      - PORT=3002
+      - DATABASE_URL=postgresql://dev:dev123@postgres:5432/garhub_dev
+      - REDIS_URL=redis://:dev123@redis:6379
+      - AUTH_SERVICE_URL=http://auth-service:3001
+      - SERVICE_NAME=user-service
+    volumes:
+      - ./services/user:/app
+      - ./shared:/app/shared
+      - /app/node_modules
+    depends_on:
+      - postgres
+      - redis
+      - auth-service
+    networks:
+      - garhub-network
+
+  vehicle-service:
+    build:
+      context: ./services/vehicle
+      dockerfile: Dockerfile.dev
+    container_name: garhub-vehicle-service
+    ports:
+      - "3003:3003"
+    environment:
+      - NODE_ENV=development
+      - PORT=3003
+      - DATABASE_URL=postgresql://dev:dev123@postgres:5432/garhub_dev
+      - REDIS_URL=redis://:dev123@redis:6379
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - VIN_DECODER_API_KEY=your-vin-decoder-key
+      - SERVICE_NAME=vehicle-service
+    volumes:
+      - ./services/vehicle:/app
+      - ./shared:/app/shared
+      - /app/node_modules
+    depends_on:
+      - postgres
+      - redis
+      - elasticsearch
+    networks:
+      - garhub-network
+
+  parts-service:
+    build:
+      context: ./services/parts
+      dockerfile: Dockerfile.dev
+    container_name: garhub-parts-service
+    ports:
+      - "3004:3004"
+    environment:
+      - NODE_ENV=development
+      - PORT=3004
+      - DATABASE_URL=postgresql://dev:dev123@postgres:5432/garhub_dev
+      - REDIS_URL=redis://:dev123@redis:6379
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - VEHICLE_SERVICE_URL=http://vehicle-service:3003
+      - SERVICE_NAME=parts-service
+    volumes:
+      - ./services/parts:/app
+      - ./shared:/app/shared
+      - /app/node_modules
+    depends_on:
+      - postgres
+      - redis
+      - elasticsearch
+      - vehicle-service
+    networks:
+      - garhub-network
+
+  # API Gateway (development)
+  api-gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile.dev
+    container_name: garhub-api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      - NODE_ENV=development
+      - PORT=8080
+      - AUTH_SERVICE_URL=http://auth-service:3001
+      - USER_SERVICE_URL=http://user-service:3002
+      - VEHICLE_SERVICE_URL=http://vehicle-service:3003
+      - PARTS_SERVICE_URL=http://parts-service:3004
+    volumes:
+      - ./gateway:/app
+      - ./shared:/app/shared
+      - /app/node_modules
+    depends_on:
+      - auth-service
+      - user-service
+      - vehicle-service
+      - parts-service
+    networks:
+      - garhub-network
+
+volumes:
+  postgres_data:
+  redis_data:
+  elasticsearch_data:
+
+networks:
+  garhub-network:
+    driver: bridge

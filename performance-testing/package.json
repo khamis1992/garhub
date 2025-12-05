@@ -1,0 +1,39 @@
+{
+  "name": "@garhub/performance-testing",
+  "version": "1.0.0",
+  "description": "Performance testing suite for GarHub automotive parts marketplace",
+  "scripts": {
+    "test:performance": "artillery run tests/load/load-testing.yml",
+    "test:database": "node tests/database/performance-tests.js",
+    "test:api": "node tests/api/api-performance-tests.js",
+    "test:concurrent": "artillery run tests/concurrent/concurrent-users.yml",
+    "test:bulk": "node tests/bulk-operations/bulk-performance-tests.js",
+    "test:search": "node tests/search/search-performance-tests.js",
+    "test:stress": "artillery run tests/stress/stress-testing.yml",
+    "test:endurance": "node tests/endurance/endurance-tests.js",
+    "test:all": "npm run test:database && npm run test:api && npm run test:performance && npm run test:concurrent && npm run test:bulk && npm run test:search",
+    "report": "node scripts/generate-reports.js",
+    "monitor": "node scripts/real-time-monitor.js",
+    "setup:test-data": "node scripts/setup-test-data.js"
+  },
+  "dependencies": {
+    "artillery": "^2.0.0",
+    "artillery-plugin-webhook": "^1.0.0",
+    "pg": "^8.11.3",
+    "redis": "^4.6.10",
+    "axios": "^1.6.2",
+    "faker": "^6.6.6",
+    "csv-writer": "^1.6.0",
+    "clinic": "^12.1.0",
+    "autocannon": "^7.11.0",
+    "pidusage": "^3.0.2",
+    "systeminformation": "^5.21.15",
+    "winston": "^3.11.0",
+    "dotenv": "^16.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.9.0",
+    "typescript": "^5.2.2",
+    "ts-node": "^10.9.1"
+  }
+}

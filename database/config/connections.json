@@ -1,0 +1,123 @@
+{
+  "production": {
+    "host": "${DB_HOST}",
+    "port": 5432,
+    "database": "garhub_db",
+    "username": "garhub_app",
+    "password": "${DB_PASSWORD}",
+    "ssl": true,
+    "sslmode": "require",
+    "pool": {
+      "min": 5,
+      "max": 50,
+      "idleTimeoutMillis": 30000,
+      "connectionTimeoutMillis": 10000,
+      "acquireTimeoutMillis": 60000,
+      "createTimeoutMillis": 30000,
+      "destroyTimeoutMillis": 5000,
+      "reapIntervalMillis": 1000,
+      "createRetryIntervalMillis": 200
+    },
+    "statement_timeout": 30000,
+    "query_timeout": 30000,
+    "application_name": "garhub_production",
+    "options": "-c search_path=public"
+  },
+  "staging": {
+    "host": "${DB_HOST}",
+    "port": 5432,
+    "database": "garhub_staging",
+    "username": "garhub_app",
+    "password": "${DB_PASSWORD}",
+    "ssl": true,
+    "sslmode": "require",
+    "pool": {
+      "min": 3,
+      "max": 20,
+      "idleTimeoutMillis": 30000,
+      "connectionTimeoutMillis": 10000,
+      "acquireTimeoutMillis": 60000,
+      "createTimeoutMillis": 30000,
+      "destroyTimeoutMillis": 5000,
+      "reapIntervalMillis": 1000,
+      "createRetryIntervalMillis": 200
+    },
+    "statement_timeout": 60000,
+    "query_timeout": 60000,
+    "application_name": "garhub_staging",
+    "options": "-c search_path=public"
+  },
+  "development": {
+    "host": "localhost",
+    "port": 5432,
+    "database": "garhub_dev",
+    "username": "garhub_app",
+    "password": "garhub_dev_password",
+    "ssl": false,
+    "sslmode": "prefer",
+    "pool": {
+      "min": 2,
+      "max": 10,
+      "idleTimeoutMillis": 30000,
+      "connectionTimeoutMillis": 10000,
+      "acquireTimeoutMillis": 60000,
+      "createTimeoutMillis": 30000,
+      "destroyTimeoutMillis": 5000,
+      "reapIntervalMillis": 1000,
+      "createRetryIntervalMillis": 200
+    },
+    "statement_timeout": 0,
+    "query_timeout": 0,
+    "application_name": "garhub_development",
+    "options": "-c search_path=public"
+  },
+  "test": {
+    "host": "localhost",
+    "port": 5432,
+    "database": "garhub_test",
+    "username": "garhub_test",
+    "password": "garhub_test_password",
+    "ssl": false,
+    "sslmode": "disable",
+    "pool": {
+      "min": 1,
+      "max": 5,
+      "idleTimeoutMillis": 30000,
+      "connectionTimeoutMillis": 10000,
+      "acquireTimeoutMillis": 60000,
+      "createTimeoutMillis": 30000,
+      "destroyTimeoutMillis": 5000,
+      "reapIntervalMillis": 1000,
+      "createRetryIntervalMillis": 200
+    },
+    "statement_timeout": 0,
+    "query_timeout": 0,
+    "application_name": "garhub_test",
+    "options": "-c search_path=public"
+  },
+  "replica": {
+    "host": "${DB_REPLICA_HOST}",
+    "port": 5432,
+    "database": "garhub_db",
+    "username": "garhub_readonly",
+    "password": "${DB_READONLY_PASSWORD}",
+    "ssl": true,
+    "sslmode": "require",
+    "pool": {
+      "min": 5,
+      "max": 30,
+      "idleTimeoutMillis": 30000,
+      "connectionTimeoutMillis": 10000,
+      "acquireTimeoutMillis": 60000,
+      "createTimeoutMillis": 30000,
+      "destroyTimeoutMillis": 5000,
+      "reapIntervalMillis": 1000,
+      "createRetryIntervalMillis": 200
+    },
+    "statement_timeout": 30000,
+    "query_timeout": 30000,
+    "application_name": "garhub_replica",
+    "options": "-c search_path=public -c default_transaction_read_only=on",
+    "readOnly": true
+  }
+}

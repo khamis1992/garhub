@@ -1,0 +1,109 @@
+{
+  "environment": "development",
+  "services": {
+    "auth": {
+      "baseUrl": "http://localhost:3001",
+      "healthEndpoint": "/health",
+      "timeout": 5000
+    },
+    "vehicle": {
+      "baseUrl": "http://localhost:3002",
+      "healthEndpoint": "/health",
+      "timeout": 5000
+    },
+    "parts": {
+      "baseUrl": "http://localhost:3003",
+      "healthEndpoint": "/health",
+      "timeout": 5000
+    },
+    "search": {
+      "baseUrl": "http://localhost:3004",
+      "healthEndpoint": "/health",
+      "timeout": 5000
+    }
+  },
+  "database": {
+    "host": "localhost",
+    "port": 5432,
+    "database": "garhub_performance_test",
+    "username": "postgres",
+    "password": "postgres",
+    "maxConnections": 100,
+    "connectionTimeout": 10000
+  },
+  "redis": {
+    "host": "localhost",
+    "port": 6379,
+    "password": null,
+    "db": 1
+  },
+  "performanceTargets": {
+    "api": {
+      "responseTime95th": 200,
+      "responseTime99th": 500,
+      "throughput": 1000,
+      "errorRate": 0.01
+    },
+    "database": {
+      "queryTime95th": 500,
+      "connectionPoolUtilization": 0.8,
+      "indexHitRatio": 0.95
+    },
+    "search": {
+      "responseTime95th": 1000,
+      "complexSearchTime": 2000
+    },
+    "bulk": {
+      "importThroughput": 1000,
+      "exportThroughput": 500
+    },
+    "concurrent": {
+      "maxUsers": 1000,
+      "responseTimeUnderLoad": 1000
+    }
+  },
+  "loadTesting": {
+    "phases": [
+      {
+        "duration": 60,
+        "arrivalRate": 10
+      },
+      {
+        "duration": 120,
+        "arrivalRate": 50
+      },
+      {
+        "duration": 180,
+        "arrivalRate": 100
+      },
+      {
+        "duration": 300,
+        "arrivalRate": 200
+      }
+    ],
+    "rampUp": {
+      "enabled": true,
+      "steps": 5,
+      "duration": 60
+    }
+  },
+  "testData": {
+    "users": 1000,
+    "parts": 100000,
+    "vehicles": 10000,
+    "listings": 50000,
+    "orders": 25000
+  },
+  "monitoring": {
+    "metricsInterval": 5000,
+    "enableProfiling": true,
+    "captureHeapDumps": true,
+    "logLevel": "info"
+  },
+  "reporting": {
+    "outputDirectory": "./reports",
+    "formats": ["html", "json", "csv"],
+    "includeCharts": true,
+    "includeRecommendations": true
+  }
+}

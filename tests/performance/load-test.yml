@@ -1,0 +1,225 @@
+config:
+  target: 'http://localhost:3001'
+  phases:
+    # Warmup phase
+    - duration: 60
+      arrivalRate: 5
+      name: "Warm up"
+
+    # Normal load - 500 concurrent users
+    - duration: 300
+      arrivalRate: 50
+      name: "Normal load"
+
+    # Peak load - 1000 concurrent users
+    - duration: 120
+      arrivalRate: 100
+      name: "Peak load"
+
+    # Stress test - 2000 concurrent users
+    - duration: 60
+      arrivalRate: 200
+      name: "Stress test"
+
+    # Cool down
+    - duration: 60
+      arrivalRate: 10
+      name: "Cool down"
+
+  processor: "./test-data-processor.js"
+  payload:
+    path: "./test-data.csv"
+    fields:
+      - "email"
+      - "password"
+      - "vin"
+      - "make"
+      - "model"
+      - "year"
+
+  # Advanced configuration
+  http:
+    timeout: 30
+    pool: 50
+    extendedMetrics: true
+
+  # Custom metrics
+  apdex:
+    threshold: 500
+
+scenarios:
+  # Authentication flows
+  - name: "User Registration"
+    weight: 10
+    flow:
+      - post:
+          url: "/api/v1/auth/register"
+          headers:
+            Content-Type: "application/json"
+          json:
+            email: "{{ email }}"
+            password: "{{ password }}"
+            firstName: "Test"
+            lastName: "User"
+            businessName: "Test Business"
+            businessLicense: "TEST-{{ $randomString() }}"
+            tenantId: "test-tenant-1"
+          capture:
+            - json: "$.user.id"
+              as: "userId"
+            - json: "$.tokens.accessToken"
+              as: "authToken"
+
+  - name: "User Login"
+    weight: 40
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          headers:
+            Content-Type: "application/json"
+          json:
+            email: "{{ email }}"
+            password: "{{ password }}"
+          capture:
+            - json: "$.tokens.accessToken"
+              as: "authToken"
+            - json: "$.user.id"
+              as: "userId"
+      - think: 2
+      - get:
+          url: "/api/v1/auth/me"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+
+  # Parts management flows
+  - name: "Parts Search"
+    weight: 30
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          headers:
+            Content-Type: "application/json"
+          json:
+            email: "{{ email }}"
+            password: "{{ password }}"
+          capture:
+            - json: "$.tokens.accessToken"
+              as: "authToken"
+      - get:
+          url: "/api/v1/parts/search"
+          queryString:
+            make: "{{ make }}"
+            model: "{{ model }}"
+            year: "{{ year }}"
+            limit: "20"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+      - think: 1
+
+  - name: "VIN Decoding"
+    weight: 15
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          headers:
+            Content-Type: "application/json"
+          json:
+            email: "{{ email }}"
+            password: "{{ password }}"
+          capture:
+            - json: "$.tokens.accessToken"
+              as: "authToken"
+      - get:
+          url: "/api/v1/vehicles/decode/{{ vin }}"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+
+  # Order processing flows
+  - name: "Order Creation"
+    weight: 10
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          headers:
+            Content-Type: "application/json"
+          json:
+            email: "{{ email }}"
+            password: "{{ password }}"
+          capture:
+            - json: "$.tokens.accessToken"
+              as: "authToken"
+            - json: "$.user.id"
+              as: "userId"
+      - think: 2
+      - post:
+          url: "/api/v1/orders"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+            Content-Type: "application/json"
+          json:
+            customerId: "customer-{{ $randomInt() }}"
+            items:
+              - partId: "part-{{ $randomInt() }}"
+                quantity: 2
+                price: 100.00
+            notes: "Load test order"
+          capture:
+            - json: "$.order.id"
+              as: "orderId"
+
+  - name: "Dashboard Loading"
+    weight: 25
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          headers:
+            Content-Type: "application/json"
+          json:
+            email: "{{ email }}"
+            password: "{{ password }}"
+          capture:
+            - json: "$.tokens.accessToken"
+              as: "authToken"
+      - think: 1
+      - get:
+          url: "/api/v1/analytics/dashboard"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+      - think: 2
+      - get:
+          url: "/api/v1/orders?status=pending&limit=10"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+
+  # System health checks
+  - name: "Health Check"
+    weight: 5
+    flow:
+      - get:
+          url: "/health"
+      - get:
+          url: "/api/v1/auth/validate"
+          headers:
+            Authorization: "Bearer test-token"
+
+  # Token refresh flow
+  - name: "Token Refresh"
+    weight: 5
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          headers:
+            Content-Type: "application/json"
+          json:
+            email: "{{ email }}"
+            password: "{{ password }}"
+          capture:
+            - json: "$.tokens.refreshToken"
+              as: "refreshToken"
+      - think: 15  # Wait for token to age
+      - post:
+          url: "/api/v1/auth/refresh"
+          headers:
+            Content-Type: "application/json"
+          json:
+            refreshToken: "{{ refreshToken }}"

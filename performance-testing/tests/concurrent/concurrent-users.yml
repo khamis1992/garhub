@@ -1,0 +1,168 @@
+config:
+  target: '{{ $processEnvironment.BASE_URL }}'
+  phases:
+    - duration: 60
+      arrivalRate: 50
+      name: "Initial concurrent users"
+    - duration: 120
+      arrivalRate: 200
+      name: "Medium concurrent load"
+    - duration: 180
+      arrivalRate: 500
+      name: "High concurrent load"
+    - duration: 120
+      arrivalRate: 1000
+      name: "Peak concurrent users"
+    - duration: 60
+      arrivalRate: 100
+      name: "Sustained concurrent"
+
+  processor: "./concurrent-test-generator.js"
+  variables:
+    userPoolSize: 1000
+    sessionDuration: 300
+
+scenarios:
+  - name: "Dealer Session Simulation"
+    weight: 40
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "selectRandomDealer"
+          capture:
+            - json: "$.data.token"
+              as: "sessionToken"
+          expect:
+            - statusCode: 200
+
+      - think: 5
+
+      - get:
+          url: "/api/v1/parts/search"
+          qs:
+            query: "oil filter"
+            limit: 20
+          headers:
+            Authorization: "Bearer {{ sessionToken }}"
+          expect:
+            - statusCode: 200
+
+      - think: 3
+
+      - get:
+          url: "/api/v1/vehicles/vin-decode"
+          qs:
+            vin: "{{ randomVin }}"
+          headers:
+            Authorization: "Bearer {{ sessionToken }}"
+          expect:
+            - statusCode: 200
+
+      - think: 2
+
+      - get:
+          url: "/api/v1/inventory/listings"
+          qs:
+            status: "active"
+            limit: 50
+          headers:
+            Authorization: "Bearer {{ sessionToken }}"
+          expect:
+            - statusCode: 200
+
+      - think: 5
+
+      - post:
+          url: "/api/v1/orders"
+          beforeRequest: "createOrderData"
+          headers:
+            Authorization: "Bearer {{ sessionToken }}"
+          expect:
+            - statusCode: 201
+
+  - name: "Bulk Operations Simulation"
+    weight: 20
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "selectBulkUser"
+          capture:
+            - json: "$.data.token"
+              as: "sessionToken"
+          expect:
+            - statusCode: 200
+
+      - think: 10
+
+      - post:
+          url: "/api/v1/inventory/bulk-import"
+          beforeRequest: "generateBulkData"
+          headers:
+            Authorization: "Bearer {{ sessionToken }}"
+          expect:
+            - statusCode: 202
+
+      - think: 30
+
+      - get:
+          url: "/api/v1/inventory/import-status/{{ jobId }}"
+          headers:
+            Authorization: "Bearer {{ sessionToken }}"
+          expect:
+            - statusCode: 200
+
+  - name: "Search Heavy Session"
+    weight: 25
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "selectSearchUser"
+          capture:
+            - json: "$.data.token"
+              as: "sessionToken"
+          expect:
+            - statusCode: 200
+
+      - loop:
+          - get:
+              url: "/api/v1/search/parts"
+              qs:
+                query: "{{ randomSearchQuery }}"
+                filters: "{{ randomFilters }}"
+                limit: 25
+              headers:
+                Authorization: "Bearer {{ sessionToken }}"
+              expect:
+                - statusCode: 200
+          - think: 2
+          count: 15
+
+  - name: "Quick API Calls"
+    weight: 15
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "selectQuickUser"
+          capture:
+            - json: "$.data.token"
+              as: "sessionToken"
+          expect:
+            - statusCode: 200
+
+      - loop:
+          - get:
+              url: "/api/v1/parts/{{ randomPartId }}"
+              headers:
+                Authorization: "Bearer {{ sessionToken }}"
+              expect:
+                - statusCode: 200
+
+          - get:
+              url: "/api/v1/vehicles/compatibility/{{ randomPartId }}"
+              headers:
+                Authorization: "Bearer {{ sessionToken }}"
+              expect:
+                - statusCode: 200
+
+          - think: 1
+          count: 25

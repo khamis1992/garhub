@@ -1,0 +1,135 @@
+config:
+  target: '{{ $processEnvironment.AUTH_SERVICE_URL }}'
+  phases:
+    - duration: 60
+      arrivalRate: 10
+      name: "Warm up"
+    - duration: 120
+      arrivalRate: 50
+      name: "Ramp up load"
+    - duration: 300
+      arrivalRate: 200
+      name: "Sustained load"
+    - duration: 120
+      arrivalRate: 500
+      name: "Peak load"
+    - duration: 60
+      arrivalRate: 10
+      name: "Cool down"
+
+  processor: "./test-data-generator.js"
+  variables:
+    testUserCount: 1000
+    jwtTokens: []
+
+scenarios:
+  - name: "Authentication Flow"
+    weight: 30
+    flow:
+      - post:
+          url: "/api/v1/auth/register"
+          beforeRequest: "setRandomUserData"
+          capture:
+            - json: "$.data.token"
+              as: "authToken"
+          expect:
+            - statusCode: 201
+
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "setLoginCredentials"
+          capture:
+            - json: "$.data.token"
+              as: "authToken"
+          expect:
+            - statusCode: 200
+
+      - get:
+          url: "/api/v1/auth/me"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+          expect:
+            - statusCode: 200
+
+      - post:
+          url: "/api/v1/auth/refresh"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+          expect:
+            - statusCode: 200
+
+  - name: "User Profile Operations"
+    weight: 20
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "setLoginCredentials"
+          capture:
+            - json: "$.data.token"
+              as: "authToken"
+          expect:
+            - statusCode: 200
+
+      - get:
+          url: "/api/v1/auth/me"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+          expect:
+            - statusCode: 200
+
+      - put:
+          url: "/api/v1/auth/profile"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+          beforeRequest: "setProfileUpdateData"
+          expect:
+            - statusCode: 200
+
+  - name: "Token Validation"
+    weight: 25
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "setLoginCredentials"
+          capture:
+            - json: "$.data.token"
+              as: "authToken"
+          expect:
+            - statusCode: 200
+
+      - get:
+          url: "/api/v1/auth/validate"
+          headers:
+            Authorization: "Bearer {{ authToken }}"
+          expect:
+            - statusCode: 200
+
+      - loop:
+          - get:
+              url: "/api/v1/auth/validate"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+              expect:
+                - statusCode: 200
+          count: 10
+
+  - name: "High Frequency Auth"
+    weight: 25
+    flow:
+      - post:
+          url: "/api/v1/auth/login"
+          beforeRequest: "setLoginCredentials"
+          capture:
+            - json: "$.data.token"
+              as: "authToken"
+          expect:
+            - statusCode: 200
+
+      - loop:
+          - get:
+              url: "/api/v1/auth/me"
+              headers:
+                Authorization: "Bearer {{ authToken }}"
+              expect:
+                - statusCode: 200
+          count: 20
